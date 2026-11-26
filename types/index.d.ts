@@ -5,8 +5,7 @@ export type CiState = 'queued' | 'blocked' | 'running' | 'success' | 'failure' |
 // 시각은 모두 ms. 아직 일어나지 않았으면 0이다.
 export type Job = { name: string; state: CiState; created: number; started: number; done: number }
 
-// workflow: 워크플로 파일 이름(ci.yml), pr: PR 이벤트로 돈 실행의 PR 번호(아니면 0),
-// jobs: 읽은 작업 목록(아직 읽지 않았으면 없다)
+// workflow: 워크플로 파일 이름(ci.yml), jobs: 읽은 작업 목록(아직 읽지 않았으면 없다)
 export type Run = {
   id: number
   title: string
@@ -14,7 +13,6 @@ export type Run = {
   event: string
   branch: string
   sha: string
-  pr: number
   state: CiState
   created: number
   started: number
