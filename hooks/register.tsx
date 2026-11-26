@@ -89,6 +89,48 @@ async function readShared($: EngineInterface, file: string, base: Board): Promis
   return { ...b, branch: base.branch }
 }
 
+// GitHub는 PR 목록에 리뷰가 함께 온다. Gitea는 PR마다 따로 읽고, 갱신 시각이 같으면 기억한 것을 쓴다.
+async function loadReviews($: EngineInterface, base: Board, pulls: Board["pulls"]) {
+  if (base.github) return
+  if (reviewMemo.size > 500) reviewMemo.clear()
+  await Promise.all(
+    pulls.map(async p => {
+      const k = `${p.num}@${p.updated}`
+      const hit = reviewMemo.get(k)
+      if (hit) return void (p.reviews = hit)
+      const got = await api($, base, `/repos/${base.repo}/pulls/${p.num}/reviews`).then(parseReviews, () => undefined)
+      if (got) reviewMemo.set(k, (p.reviews = got))
+    }),
+  )
+}
+
+async function loadJobs($: EngineInterface, base: Board, next: Board, now: number) {
+  if (jobMemo.size > 500) jobMemo.clear()
+  const R = `/repos/${base.repo}`
+  // 목록에 나오는 실행의 작업만 읽는다. 다시 실행하면 같은 실행 번호로 다시 돌므로, 기억한 작업은 끝난 실행에만 쓴다.
+  // 끝나지 않은 실행은 매번 다시 읽어야 해서, 지금 브랜치와 커서가 있는 줄부터 LIVE_JOBS개 실행만 읽는다.
+  // 나머지 줄은 실행 하나를 작업 하나로 보고 그린다.
+  const cur = (await read($, view)).cur
+  const list = items(next, now)
+  const first = (it: Item) => it.current || it.key === cur
+  const order = [...new Set([...list.filter(first), ...list.filter(it => !first(it))].flatMap(it => it.runs))]
+  let live = 0
+  await Promise.all(
+    order.map(async r => {
+      // GitHub의 PR 줄은 작업까지 이미 받았다
+      if (r.jobs) return
+      const done = !isLive(r.state)
+      if (!done && live++ >= LIVE_JOBS) return
+      const hit = done ? jobMemo.get(r.id) : undefined
+      if (hit) return void (r.jobs = hit)
+      const jobs = await api($, base, `${R}/actions/runs/${r.id}/jobs`).then(parseJobs, () => undefined)
+      if (!jobs) return
+      r.jobs = jobs
+      if (done) jobMemo.set(r.id, jobs)
+    }),
+  )
+}
+
 // force가 아니면 다른 세션이 최근에 읽은 결과를 먼저 쓴다. push 뒤나 r을 누르면 force로 서버에서 읽는다.
 async function load($: EngineInterface, force = false): Promise<Board> {
   const base = await locate($)
@@ -111,44 +153,10 @@ async function load($: EngineInterface, force = false): Promise<Board> {
       // 목록이 예약 실행으로 차지 않게 하려는 것이다. 실행마다 저장소 정보가 붙어 커서(30개에 약 340KB) 쓰지 않는 PR 번호 목록은 뺀다.
       api($, base, base.github ? `${R}/actions/runs?per_page=30&event=push&exclude_pull_requests=true` : `${R}/actions/runs?limit=50`).then(parseRuns, () => []),
     ])
-    if (reviewMemo.size > 500) reviewMemo.clear()
-    if (jobMemo.size > 500) jobMemo.clear()
-    // GitHub는 PR 목록에 리뷰가 함께 온다.
-    if (!base.github) {
-      await Promise.all(
-        pulls.map(async p => {
-          const k = `${p.num}@${p.updated}`
-          const hit = reviewMemo.get(k)
-          if (hit) return void (p.reviews = hit)
-          const got = await api($, base, `${R}/pulls/${p.num}/reviews`).then(parseReviews, () => undefined)
-          if (got) reviewMemo.set(k, (p.reviews = got))
-        }),
-      )
-    }
+    await loadReviews($, base, pulls)
     const now = await $.clock.now()
     const next: Board = { ...base, pulls, runs, fetched: now }
-    // 목록에 나오는 실행의 작업만 읽는다. 다시 실행하면 같은 실행 번호로 다시 돌므로, 기억한 작업은 끝난 실행에만 쓴다.
-    // 끝나지 않은 실행은 매번 다시 읽어야 해서, 지금 브랜치와 커서가 있는 줄부터 LIVE_JOBS개 실행만 읽는다.
-    // 나머지 줄은 실행 하나를 작업 하나로 보고 그린다.
-    const cur = (await read($, view)).cur
-    const list = items(next, now)
-    const first = (it: Item) => it.current || it.key === cur
-    const order = [...new Set([...list.filter(first), ...list.filter(it => !first(it))].flatMap(it => it.runs))]
-    let live = 0
-    await Promise.all(
-      order.map(async r => {
-        // GitHub의 PR 줄은 작업까지 이미 받았다
-        if (r.jobs) return
-        const done = !isLive(r.state)
-        if (!done && live++ >= LIVE_JOBS) return
-        const hit = done ? jobMemo.get(r.id) : undefined
-        if (hit) return void (r.jobs = hit)
-        const jobs = await api($, base, `${R}/actions/runs/${r.id}/jobs`).then(parseJobs, () => undefined)
-        if (!jobs) return
-        r.jobs = jobs
-        if (done) jobMemo.set(r.id, jobs)
-      }),
-    )
+    await loadJobs($, base, next, now)
     if (file) {
       await $.fs.write(file, JSON.stringify({ ...next, branch: '' })).catch(() => {})
       seenMtime = await mtimeOf($, file)
