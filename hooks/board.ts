@@ -17,7 +17,7 @@ export type Item = {
 
 // CI 요약. active는 아직 끝나지 않은 작업이 있는지(조회 주기와 끝남 알림에 쓴다).
 // mark는 줄 맨 앞의 상태 기호, note는 오른쪽 시간 열에 쓰는 말이다.
-export type Ci = { state: CiState; active: boolean; mark: Seg; note: Seg; since: number }
+export type Ci = { state: CiState; active: boolean; mark: Seg; note: Seg }
 
 const DAY = 24 * 3600_000
 
@@ -137,7 +137,7 @@ function checkRuns(nodes: J[], sha: string): Run[] {
             started: ms(c.startedAt),
             done: ms(c.completedAt),
           }
-    const run = runs.get(id) ?? { id, title: '', workflow: '', event: 'pull_request', branch: '', sha, pr: 0, state: 'none', created: 0, started: 0, done: 0, jobs: [] }
+    const run = runs.get(id) ?? { id, title: '', workflow: '', event: 'pull_request', branch: '', sha, state: 'none', created: 0, started: 0, done: 0, jobs: [] }
     run.jobs!.push(job)
     run.state = run.jobs!.some(j => isLive(j.state)) ? 'running' : run.jobs!.some(j => j.state === 'failure') ? 'failure' : 'success'
     runs.set(id, run)
@@ -161,7 +161,6 @@ export function parseRuns(v: unknown): Run[] {
     event: String(r.event ?? ''),
     branch: String(r.head_branch ?? ''),
     sha: String(r.head_sha ?? ''),
-    pr: Number(list(r.pull_requests)[0]?.number) || 0,
     state: stateOf(r.status, r.conclusion),
     created: ms(r.created_at),
     // GitHub의 실행에는 시작 시각 이름이 다르고 끝난 시각이 없다. 끝난 실행은 마지막으로 바뀐 시각을 쓴다.
@@ -266,25 +265,25 @@ const RANK: CiState[] = ['failure', 'running', 'queued', 'blocked', 'cancelled',
 export const ranked = (jobs: Job[]) => [...jobs].sort((x, y) => RANK.indexOf(x.state) - RANK.indexOf(y.state))
 
 export function ciOf(runs: Run[], now: number): Ci {
-  if (!runs.length) return { state: 'none', active: false, mark: { t: '-', dim: true }, note: { t: 'CI 없음', dim: true }, since: 0 }
+  if (!runs.length) return { state: 'none', active: false, mark: { t: '-', dim: true }, note: { t: 'CI 없음', dim: true } }
   const jobs = jobsOf(runs)
   const of = (s: CiState) => jobs.filter(j => j.state === s)
   const [failed, running, queued] = [of('failure'), of('running'), of('queued')]
   const active = jobs.some(j => isLive(j.state))
-  if (failed.length) return { state: 'failure', active, mark: { t: '✗', color: 'red' }, note: { t: `${names(failed)} 실패`, color: 'red' }, since: 0 }
+  if (failed.length) return { state: 'failure', active, mark: { t: '✗', color: 'red' }, note: { t: `${names(failed)} 실패`, color: 'red' } }
   if (running.length) {
     const since = Math.min(...running.map(j => j.started || now))
-    return { state: 'running', active, mark: { t: '▶', color: 'cyan' }, note: { t: `${names(running)} ${dur(now - since)}`, dim: true }, since }
+    return { state: 'running', active, mark: { t: '▶', color: 'cyan' }, note: { t: `${names(running)} ${dur(now - since)}`, dim: true } }
   }
   if (queued.length) {
     const since = Math.min(...queued.map(j => waitFrom(j, runs)))
-    return { state: 'queued', active, mark: { t: '◌', color: 'yellow' }, note: { t: waited(since, now), color: 'yellow' }, since }
+    return { state: 'queued', active, mark: { t: '◌', color: 'yellow' }, note: { t: waited(since, now), color: 'yellow' } }
   }
   // 앞 작업이 막 끝나 다음 작업이 아직 대기열에 들어가지 않은 짧은 순간
-  if (active) return { state: 'queued', active, mark: { t: '◌', dim: true }, note: { t: '다음 작업 준비', dim: true }, since: now }
-  if (of('cancelled').length) return { state: 'cancelled', active, mark: { t: '⊘', dim: true }, note: { t: '취소', dim: true }, since: 0 }
+  if (active) return { state: 'queued', active, mark: { t: '◌', dim: true }, note: { t: '다음 작업 준비', dim: true } }
+  if (of('cancelled').length) return { state: 'cancelled', active, mark: { t: '⊘', dim: true }, note: { t: '취소', dim: true } }
   const done = Math.max(...jobs.map(j => j.done))
-  return { state: 'success', active, mark: { t: '✓', color: 'green' }, note: { t: done ? `${dur(now - done)} 전` : '', dim: true }, since: done }
+  return { state: 'success', active, mark: { t: '✓', color: 'green' }, note: { t: done ? `${dur(now - done)} 전` : '', dim: true } }
 }
 
 // 상세의 작업 하나. 앞 작업을 기다리는 작업은 러너 대기와 구분해 무엇 뒤에 도는지 보여 준다.
